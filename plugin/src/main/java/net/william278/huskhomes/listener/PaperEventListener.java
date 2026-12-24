@@ -21,6 +21,7 @@ package net.william278.huskhomes.listener;
 
 import net.william278.huskhomes.PaperHuskHomes;
 import net.william278.huskhomes.config.Settings;
+import net.william278.huskhomes.user.BukkitUser;
 import org.bukkit.Location;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.block.data.type.RespawnAnchor;
@@ -41,18 +42,28 @@ public class PaperEventListener extends EventListener implements Listener {
 
     @Override
     public void register() {
+        getPlugin().setEventListener(this);
         getPlugin().getServer().getPluginManager().registerEvents(this, getPlugin());
     }
 
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPlayerJoin(PlayerJoinEvent event) {
-        getPlugin().getOnlineUserMap().remove(event.getPlayer().getUniqueId());
-        super.handlePlayerJoin(getPlugin().getOnlineUser(event.getPlayer()));
+        super.handlePlayerJoin(attach(event.getPlayer()));
+    }
+
+    private BukkitUser attach(Player player) {
+        final BukkitUser current = BukkitUser.adapt(player, getPlugin());
+        getPlugin().getOnlineUserMap().put(player.getUniqueId(), current);
+        return current;
     }
 
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPlayerLeave(PlayerQuitEvent event) {
-        super.handlePlayerLeave(getPlugin().getOnlineUser(event.getPlayer()));
+        // Do not create a fresh wrapper while the player is disconnecting.
+        final var current = getPlugin().getOnlineUserMap().get(event.getPlayer().getUniqueId());
+        if (current instanceof BukkitUser user && user.getPlayer() == event.getPlayer()) {
+            super.handlePlayerLeave(user);
+        }
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -64,8 +75,7 @@ public class PaperEventListener extends EventListener implements Listener {
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         getPlugin().getCurrentlyOnWarmup().remove(event.getPlayer().getUniqueId());
         getPlugin().getWarmupDamagedUsers().remove(event.getPlayer().getUniqueId());
-        getPlugin().getOnlineUserMap().remove(event.getPlayer().getUniqueId());
-        super.handlePlayerRespawn(getPlugin().getOnlineUser(event.getPlayer()));
+        super.handlePlayerRespawn(attach(event.getPlayer()));
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)

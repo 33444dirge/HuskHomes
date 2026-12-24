@@ -39,13 +39,9 @@ public interface BukkitUserProvider extends UserProvider {
         if (player == null) {
             throw new IllegalArgumentException("Player is not online");
         }
-        BukkitUser user = (BukkitUser) getOnlineUserMap().get(player.getUniqueId());
-        if (user == null || !user.getPlayer().isOnline()) {
-            user = BukkitUser.adapt(player, getPlugin());
-            getOnlineUserMap().put(player.getUniqueId(), user);
-            return user;
-        }
-        return user;
+        final BukkitUser known = (BukkitUser) getOnlineUserMap().get(player.getUniqueId());
+        // Only join and respawn install a session. Late API queries must not resurrect a retired one.
+        return known != null && known.getPlayer() == player ? known : BukkitUser.adapt(player, getPlugin());
     }
 
     @NotNull

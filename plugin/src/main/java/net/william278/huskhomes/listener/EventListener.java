@@ -33,12 +33,15 @@ import net.william278.huskhomes.teleport.Teleport;
 import net.william278.huskhomes.teleport.TeleportBuilder;
 import net.william278.huskhomes.teleport.TeleportationException;
 import net.william278.huskhomes.user.OnlineUser;
+import net.william278.huskhomes.user.SavedUser;
 import net.william278.huskhomes.user.User;
 import org.jetbrains.annotations.Blocking;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A handler for when events take place.
@@ -49,7 +52,34 @@ public abstract class EventListener {
     @NotNull
     private final HuskHomes plugin;
 
+    // One token per connection, independent of the entity wrapper replaced on respawn.
+    // Neither the token nor its saved record retains the player or a Bukkit world.
+    private final ConcurrentHashMap<UUID, Login> logins = new ConcurrentHashMap<>();
+
+    private static final class Login {
+        final User account;
+        SavedUser data; // accessed only inside per-key map operations
+
+        Login(OnlineUser online) {
+            this.account = User.of(online.getUuid(), online.getName());
+        }
+    }
+
     public abstract void register();
+
+    private void release(Login login) {
+        if (login.data != null) {
+            plugin.getSavedUsers().remove(login.data);
+        }
+        plugin.getManager().homes().removeUserHomes(login.account);
+    }
+
+    public final void closeLogins() {
+        logins.forEach((id, login) -> logins.computeIfPresent(id, (key, current) -> {
+            release(current);
+            return null;
+        }));
+    }
 
     /**
      * Handle when a {@link OnlineUser} joins the server.
@@ -60,9 +90,19 @@ public abstract class EventListener {
         // A late database callback must not clear a warmup already started by this login.
         plugin.getCurrentlyOnWarmup().remove(onlineUser.getUuid());
         plugin.getWarmupDamagedUsers().remove(onlineUser.getUuid());
+        final Login login = new Login(onlineUser);
+        final UUID id = login.account.getUuid();
+        logins.compute(id, (key, previous) -> {
+            if (previous != null) {
+                release(previous);
+            }
+            return login;
+        });
         plugin.runAsync(() -> {
-            // Ensure the user is in the database
-            plugin.getDatabase().ensureUser(onlineUser);
+            if (logins.get(id) != login) {
+                return;
+            }
+            plugin.getDatabase().ensureUser(login.account);
 
             // Handle cross-server checks
             if (plugin.getSettings().getCrossServer().isEnabled()) {
@@ -83,20 +123,31 @@ public abstract class EventListener {
                 }
             }
 
-            // Cache this user's homes
-            plugin.getManager().homes().cacheUserHomes(onlineUser);
-
-            // Set their ignoring requests state
-            plugin.getDatabase().getUser(onlineUser.getUuid()).ifPresent(userData -> {
-                plugin.getSavedUsers().add(userData);
-
-                // Send a reminder message if they are still ignoring requests
-                if (userData.isIgnoringTeleports()) {
-                    plugin.getLocales().getRawLocale("tpignore_on_notification", plugin.getLocales()
-                            .getRawLocale("tpignore_toggle_button")
-                            .orElse("")).ifPresent(locale -> onlineUser.sendMessage(plugin.getLocales().format(locale)));
+            // All I/O happens outside the per-login critical section.
+            if (logins.get(id) != login) {
+                return;
+            }
+            final Runnable publishHomes = plugin.getManager().homes().loadUserHomes(login.account);
+            final Optional<SavedUser> data = plugin.getDatabase().getUser(id);
+            logins.computeIfPresent(id, (key, current) -> {
+                if (current == login) {
+                    publishHomes.run();
+                    data.ifPresent(record -> {
+                        current.data = record;
+                        plugin.getSavedUsers().add(record);
+                    });
                 }
+                return current;
             });
+            if (data.filter(SavedUser::isIgnoringTeleports).isPresent() && logins.get(id) == login) {
+                plugin.runSync(() -> {
+                    if (logins.get(id) == login && plugin.getOnlineUserMap().get(id) == onlineUser) {
+                        plugin.getLocales().getRawLocale("tpignore_on_notification", plugin.getLocales()
+                                .getRawLocale("tpignore_toggle_button").orElse(""))
+                                .ifPresent(locale -> onlineUser.sendMessage(plugin.getLocales().format(locale)));
+                    }
+                }, onlineUser);
+            }
         });
     }
 
@@ -106,18 +157,23 @@ public abstract class EventListener {
      * @param online the leaving {@link OnlineUser}
      */
     protected final void handlePlayerLeave(@NotNull OnlineUser online) {
+        if (plugin.getOnlineUserMap().get(online.getUuid()) != online) {
+            return;
+        }
         plugin.getOnlineUserMap().remove(online.getUuid());
+        logins.computeIfPresent(online.getUuid(), (id, login) -> {
+            release(login);
+            return null;
+        });
         plugin.getCurrentlyOnWarmup().remove(online.getUuid());
         plugin.getWarmupDamagedUsers().remove(online.getUuid());
+        final User account = User.of(online.getUuid(), online.getName());
         final Position offlinePosition = online.getPosition();
         online.removeInvulnerabilityIfPermitted();
 
         plugin.runAsync(() -> {
             // Set offline position
-            plugin.getDatabase().setOfflinePosition(online, offlinePosition);
-
-            // Remove this user's home cache
-            plugin.getManager().homes().removeUserHomes(online);
+            plugin.getDatabase().setOfflinePosition(account, offlinePosition);
 
             // Update global lists
             if (plugin.getSettings().getCrossServer().isEnabled()) {

@@ -48,8 +48,11 @@ public class HomesManager {
         this.plugin = plugin;
         this.publicHomes = new ConcurrentLinkedQueue<>(plugin.getDatabase().getPublicHomes());
         this.userHomes = new ConcurrentHashMap<>();
-        plugin.runAsync(() -> plugin.getOnlineUsers()
-                .forEach(this::cacheUserHomes));
+        // Do not race a later login by enumerating players after startup on an async task.
+        final List<OnlineUser> initial = List.copyOf(plugin.getOnlineUsers());
+        if (!initial.isEmpty()) {
+            plugin.runAsync(() -> initial.forEach(this::cacheUserHomes));
+        }
     }
 
     /**
@@ -123,7 +126,25 @@ public class HomesManager {
      * @param user the user to cache homes for
      */
     public void cacheUserHomes(@NotNull User user) {
-        userHomes.put(user.getName(), new ConcurrentLinkedQueue<>(plugin.getDatabase().getHomes(user)));
+        final Runnable publish = loadUserHomes(User.of(user.getUuid(), user.getName()));
+        if (user instanceof OnlineUser online) {
+            plugin.getOnlineUserMap().computeIfPresent(user.getUuid(), (id, current) -> {
+                if (current == online) {
+                    publish.run();
+                }
+                return current;
+            });
+        } else {
+            publish.run();
+        }
+    }
+
+    /** Query on an I/O worker. The returned in-memory operation is applied only for a current login. */
+    @NotNull
+    public Runnable loadUserHomes(@NotNull User account) {
+        final String name = account.getName();
+        final var homes = new ConcurrentLinkedQueue<>(plugin.getDatabase().getHomes(account));
+        return () -> userHomes.put(name, homes);
     }
 
     /**
@@ -195,7 +216,7 @@ public class HomesManager {
     }
 
     public void removeUserHomes(@NotNull User user) {
-        userHomes.remove(user.getUuid().toString());
+        userHomes.remove(user.getName());
     }
 
     @NotNull

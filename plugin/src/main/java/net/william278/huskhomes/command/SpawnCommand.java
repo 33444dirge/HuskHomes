@@ -21,8 +21,10 @@ package net.william278.huskhomes.command;
 
 import net.william278.huskhomes.HuskHomes;
 import net.william278.huskhomes.position.Position;
+import net.william278.huskhomes.teleport.LocalSpawnTeleport;
 import net.william278.huskhomes.teleport.Teleport;
 import net.william278.huskhomes.teleport.Teleportable;
+import net.william278.huskhomes.user.BukkitUser;
 import net.william278.huskhomes.user.CommandUser;
 import net.william278.huskhomes.util.TransactionResolver;
 import org.jetbrains.annotations.NotNull;
@@ -33,6 +35,8 @@ import java.util.Optional;
 
 public class SpawnCommand extends Command {
 
+    private volatile Optional<SpawnTitle> arrivalTitle;
+
     protected SpawnCommand(@NotNull HuskHomes plugin) {
         super(
                 List.of("spawn"),
@@ -40,6 +44,11 @@ public class SpawnCommand extends Command {
                 plugin
         );
         addAdditionalPermissions(Map.of("other", true));
+        reloadTitle();
+    }
+
+    void reloadTitle() {
+        arrivalTitle = SpawnTitle.load(plugin);
     }
 
     @Override
@@ -66,6 +75,23 @@ public class SpawnCommand extends Command {
         if (!executor.equals(teleporter) && !executor.hasPermission(getPermission("other"))) {
             plugin.getLocales().getLocale("error_no_permission")
                     .ifPresent(executor::sendMessage);
+            return;
+        }
+
+        // Explicit self /spawn only. Never infer intent from coordinates, an event or a command timer.
+        final SpawnTitle title = arrivalTitle.orElse(null);
+        if (title != null && args.length == 0 && teleporter == executor && teleporter instanceof BukkitUser player
+                && (!plugin.getSettings().getCrossServer().isEnabled() || spawn.getServer().equals(plugin.getServerName()))) {
+            plugin.runSync(() -> {
+                if (!player.isCurrentSession()) {
+                    return;
+                }
+                new LocalSpawnTeleport(plugin, player, spawn, () -> {
+                    if (title == arrivalTitle.orElse(null)) {
+                        title.show(player.getPlayer());
+                    }
+                }).complete();
+            }, player);
             return;
         }
 

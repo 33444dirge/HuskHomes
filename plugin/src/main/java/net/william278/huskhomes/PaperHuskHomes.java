@@ -131,6 +131,8 @@ public class PaperHuskHomes extends JavaPlugin implements HuskHomes, BukkitTask.
 
     @Override
     public void onDisable() {
+        currentlyOnWarmup.clear();
+        warmupDamagedUsers.clear();
         if (loaded) {
             this.shutdown();
         }

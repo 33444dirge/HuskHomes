@@ -110,14 +110,17 @@ public class HuskHomesCommand extends Command implements UserListTabCompletable 
 
     @Override
     public void execute(@NotNull CommandUser executor, @NotNull String[] args) {
-        final String action = parseStringArg(args, 0).orElse("about");
+        final String action = parseStringArg(args, 0).orElse("about").toLowerCase(Locale.ROOT);
         if (SUB_COMMANDS.containsKey(action) && !executor.hasPermission(getPermission(action))) {
             plugin.getLocales().getLocale("error_no_permission")
                     .ifPresent(executor::sendMessage);
             return;
         }
 
-        switch (action.toLowerCase()) {
+        if ("reload".equals(action)) {
+            plugin.getCommand(SpawnCommand.class).ifPresent(SpawnCommand::reloadTitle);
+        }
+        switch (action) {
             case "about" -> executor.sendMessage(aboutMenu.toComponent());
             case "help" -> executor.sendMessage(
                     getCommandList(executor).getNearestValidPage(parseIntArg(args, 1).orElse(1))

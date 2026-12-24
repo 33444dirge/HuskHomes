@@ -57,10 +57,12 @@ public abstract class EventListener {
      * @param onlineUser the joining {@link OnlineUser}
      */
     protected final void handlePlayerJoin(@NotNull OnlineUser onlineUser) {
+        // A late database callback must not clear a warmup already started by this login.
+        plugin.getCurrentlyOnWarmup().remove(onlineUser.getUuid());
+        plugin.getWarmupDamagedUsers().remove(onlineUser.getUuid());
         plugin.runAsync(() -> {
             // Ensure the user is in the database
             plugin.getDatabase().ensureUser(onlineUser);
-            plugin.getCurrentlyOnWarmup().remove(onlineUser.getUuid());
 
             // Handle cross-server checks
             if (plugin.getSettings().getCrossServer().isEnabled()) {
@@ -105,11 +107,14 @@ public abstract class EventListener {
      */
     protected final void handlePlayerLeave(@NotNull OnlineUser online) {
         plugin.getOnlineUserMap().remove(online.getUuid());
+        plugin.getCurrentlyOnWarmup().remove(online.getUuid());
+        plugin.getWarmupDamagedUsers().remove(online.getUuid());
+        final Position offlinePosition = online.getPosition();
         online.removeInvulnerabilityIfPermitted();
 
         plugin.runAsync(() -> {
             // Set offline position
-            plugin.getDatabase().setOfflinePosition(online, online.getPosition());
+            plugin.getDatabase().setOfflinePosition(online, offlinePosition);
 
             // Remove this user's home cache
             plugin.getManager().homes().removeUserHomes(online);

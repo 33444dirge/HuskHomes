@@ -82,6 +82,8 @@ allprojects {
     }
 
     processResources {
+        filteringCharset = 'UTF-8'
+        inputs.property('pluginVersion', rootProject.version)
         filesMatching(['**/*.json', '**/*.yml']) {
             filter ReplaceTokens as Class, beginToken: '${', endToken: '}',
                     tokens: rootProject.ext.properties

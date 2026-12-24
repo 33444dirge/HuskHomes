@@ -62,6 +62,8 @@ public class PaperEventListener extends EventListener implements Listener {
 
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPlayerRespawn(PlayerRespawnEvent event) {
+        getPlugin().getCurrentlyOnWarmup().remove(event.getPlayer().getUniqueId());
+        getPlugin().getWarmupDamagedUsers().remove(event.getPlayer().getUniqueId());
         getPlugin().getOnlineUserMap().remove(event.getPlayer().getUniqueId());
         super.handlePlayerRespawn(getPlugin().getOnlineUser(event.getPlayer()));
     }

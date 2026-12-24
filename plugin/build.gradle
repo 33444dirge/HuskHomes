@@ -38,6 +38,11 @@ dependencies {
     compileOnly "org.postgresql:postgresql:${postgresql_driver_version}"
 
     annotationProcessor 'org.projectlombok:lombok:1.18.42'
+
+    testImplementation 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
+    testImplementation 'org.mockito:mockito-core:5.21.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.12.2'
 }
 
 java {
@@ -46,6 +51,10 @@ java {
     }
 }
 compileJava.options.release.set(21)
+compileTestJava.options.encoding = 'UTF-8'
+test {
+    useJUnitPlatform()
+}
 
 shadowJar {
     // Some dependencies already bundle classes that also occur in runtimeClasspath.

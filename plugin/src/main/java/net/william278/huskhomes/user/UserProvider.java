@@ -94,11 +94,11 @@ public interface UserProvider {
     }
 
     default void editSavedUser(@NotNull User user, @NotNull Consumer<SavedUser> editor) {
-        getPlugin().runAsync(() -> getSavedUser(user)
-                .ifPresent(result -> {
-                    editor.accept(result);
-                    getPlugin().getDatabase().updateUserData(result);
-                }));
+        // Capture an accepted edit before disconnect can evict its cached record.
+        getSavedUser(user).ifPresent(result -> getPlugin().runAsync(() -> {
+            editor.accept(result);
+            getPlugin().getDatabase().updateUserData(result);
+        }));
     }
 
     @NotNull

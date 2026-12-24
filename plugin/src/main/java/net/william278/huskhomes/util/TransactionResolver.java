@@ -52,7 +52,7 @@ public interface TransactionResolver {
     }
 
     // Validates if the user has funds to perform an action
-    private boolean hasFunds(@NotNull OnlineUser player, @NotNull Action action) {
+    default boolean hasFunds(@NotNull OnlineUser player, @NotNull Action action) {
         return getPlugin().getSettings().getEconomy().getCost(action).map(Math::abs)
                 .flatMap(c -> player.hasPermission(Action.BYPASS_ECONOMY_PERMISSION)
                         ? Optional.empty() : Optional.of(c))
@@ -92,7 +92,7 @@ public interface TransactionResolver {
 
     // Formats a Duration object into a human-readable days/hours/minutes/seconds string (e.g. "1d 2h 3m 4s")
     @NotNull
-    private String formatDuration(@NotNull Duration duration) {
+    static String formatDuration(@NotNull Duration duration) {
         final long days = duration.toDays();
         final long hours = duration.minusDays(days).toHours();
         final long minutes = duration.minusDays(days).minusHours(hours).toMinutes();
@@ -120,6 +120,14 @@ public interface TransactionResolver {
      * @param action the {@link Action action} to deduct the cost from if needed
      */
     default void performTransaction(@NotNull OnlineUser player, @NotNull Action action) {
+        chargeFunds(player, action);
+        final long configCooldown = getPlugin().getSettings().getCooldowns().getCooldown(action);
+        if (configCooldown > 0 && !player.hasPermission(Action.BYPASS_COOLDOWNS_PERMISSION)) {
+            getPlugin().getDatabase().setCooldown(action, player, Instant.now().plusSeconds(configCooldown));
+        }
+    }
+
+    default void chargeFunds(@NotNull OnlineUser player, @NotNull Action action) {
         getEconomyHook().ifPresent(hook -> getPlugin().getSettings().getEconomy()
                 .getCost(action).map(Math::abs)
                 .flatMap(c -> player.hasPermission(Action.BYPASS_ECONOMY_PERMISSION)
@@ -128,11 +136,6 @@ public interface TransactionResolver {
                     hook.changePlayerBalance(player, -cost);
                     hook.notifyDeducted(player, getPlugin(), action);
                 }));
-
-        final long configCooldown = getPlugin().getSettings().getCooldowns().getCooldown(action);
-        if (configCooldown > 0 && !player.hasPermission(Action.BYPASS_COOLDOWNS_PERMISSION)) {
-            getPlugin().getDatabase().setCooldown(action, player, Instant.now().plusSeconds(configCooldown));
-        }
     }
 
     /**

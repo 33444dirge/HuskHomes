@@ -144,15 +144,31 @@ public class BukkitUser extends OnlineUser {
         final org.bukkit.Location location = PaperHuskHomes.Adapter.adapt(target);
 
         plugin.runSync(() -> {
-            bukkitPlayer.leaveVehicle();
-            bukkitPlayer.eject();
-            bukkitPlayer.setFallDistance(0f);
+            prepareTeleport();
             if (FoliaScheduler.isFolia()) {
                 bukkitPlayer.teleportAsync(location, PlayerTeleportEvent.TeleportCause.PLUGIN);
                 return;
             }
             bukkitPlayer.teleport(location, PlayerTeleportEvent.TeleportCause.PLUGIN);
         }, this);
+    }
+
+    /** Called on this player's entity thread. Never match a reconnect by UUID alone. */
+    public boolean isCurrentSession() {
+        return ((PaperHuskHomes) plugin).isEnabled() && plugin.getOnlineUserMap().get(getUuid()) == this
+                && bukkitPlayer.isOnline() && !bukkitPlayer.isDead() && isValid();
+    }
+
+    /** Start a local teleport from the owning thread and preserve its actual completion result. */
+    public CompletableFuture<Boolean> teleportForArrival(@NotNull org.bukkit.Location location) {
+        prepareTeleport();
+        return bukkitPlayer.teleportAsync(location, PlayerTeleportEvent.TeleportCause.PLUGIN);
+    }
+
+    private void prepareTeleport() {
+        bukkitPlayer.leaveVehicle();
+        bukkitPlayer.eject();
+        bukkitPlayer.setFallDistance(0f);
     }
 
     @Override

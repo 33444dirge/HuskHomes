@@ -42,7 +42,7 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
     public static final String BYPASS_PERMISSION = "huskhomes.bypass_teleport_warmup";
     private final OnlineUser teleporter;
     private final Position startLocation;
-    private final int warmupTime;
+    protected final int warmupTime;
     private Task.Repeating task;
     private int timeLeft;
 
@@ -88,7 +88,10 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
     // Execute the warmup, fire the event, then execute the teleport if warmup completes normally
     private void process() {
         plugin.fireEvent(plugin.getTeleportWarmupEvent(this, timeLeft), (event) -> {
-            plugin.getCurrentlyOnWarmup().add(teleporter.getUuid());
+            // Another command may have acquired this slot while the cancellable event ran.
+            if (!sameSession() || !plugin.getCurrentlyOnWarmup().add(teleporter.getUuid())) {
+                return;
+            }
             plugin.getWarmupDamagedUsers().remove(teleporter.getUuid());
             plugin.getLocales().getLocale("teleporting_warmup_start", Integer.toString(timeLeft))
                     .ifPresent(teleporter::sendMessage);
@@ -102,42 +105,49 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
     @Override
     public void run() {
         // Cancel if they move or take damage during warmup (including on the final second)
-        if (shouldCancelWarmup()) {
+        if (!sameSession() || shouldCancelWarmup()) {
             finishWarmup();
             return;
         }
 
-        // Display a countdown action bar message
+        if (advanceWarmup()) {
+            try {
+                super.execute();
+            } catch (TeleportationException e) {
+                e.displayMessage(teleporter);
+            } finally {
+                finishWarmup();
+            }
+        }
+    }
+
+    protected boolean advanceWarmup() {
         if (timeLeft > 0) {
             plugin.getSettings().getGeneral().getSoundEffects().get(Settings.SoundEffectAction.TELEPORTATION_WARMUP)
                     .ifPresent(teleporter::playSound);
             plugin.getLocales().getLocale("teleporting_action_bar_warmup", Integer.toString(timeLeft))
                     .ifPresent(this::sendStatusMessage);
-
-            // Decrement the countdown timer (warmup completes when timeLeft reaches 0 on a subsequent tick)
             timeLeft--;
-            return;
-        } else {
-            plugin.getLocales().getLocale("teleporting_action_bar_processing")
-                    .ifPresent(this::sendStatusMessage);
-
-            try {
-                super.execute();
-            } catch (TeleportationException e) {
-                e.displayMessage(teleporter);
-                finishWarmup();
-                return;
-            }
+            return false;
         }
+        plugin.getLocales().getLocale("teleporting_action_bar_processing").ifPresent(this::sendStatusMessage);
+        return true;
+    }
 
-        // Teleport completed
-        finishWarmup();
+    protected final boolean sameSession() {
+        return plugin.getOnlineUserMap().get(teleporter.getUuid()) == teleporter;
+    }
+
+    protected final void releaseWarmup() {
+        if (sameSession()) {
+            plugin.getCurrentlyOnWarmup().remove(teleporter.getUuid());
+            plugin.getWarmupDamagedUsers().remove(teleporter.getUuid());
+        }
     }
 
     private void finishWarmup() {
         task.cancel();
-        plugin.getCurrentlyOnWarmup().remove(teleporter.getUuid());
-        plugin.getWarmupDamagedUsers().remove(teleporter.getUuid());
+        releaseWarmup();
     }
 
     /**
@@ -153,7 +163,7 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
      *
      * @return {@code true} if the warmup was cancelled, {@code false} otherwise
      */
-    private boolean shouldCancelWarmup() {
+    protected boolean shouldCancelWarmup() {
         // Cancel the timed teleport if the player takes damage
         if (plugin.getSettings().getGeneral().isTeleportWarmupCancelOnDamage()
                 && plugin.hasTakenWarmupDamage(teleporter.getUuid())) {
@@ -169,7 +179,7 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
         }
 
         // Cancel the timed teleport if the player moves
-        if (hasTeleporterMoved() && plugin.getSettings().getGeneral().isTeleportWarmupCancelOnMove()) {
+        if (plugin.getSettings().getGeneral().isTeleportWarmupCancelOnMove() && hasTeleporterMoved()) {
             plugin.fireEvent(plugin.getTeleportWarmupCancelledEvent(this, warmupTime,
                     timeLeft, ITeleportWarmupCancelledEvent.CancelReason.PLAYER_MOVE), null);
             plugin.getLocales().getLocale("teleporting_cancelled_movement")
@@ -190,10 +200,11 @@ public class TimedTeleport extends Teleport implements Runnable, Completable {
 
     private boolean hasTeleporterMoved() {
         final double maxMovementDistance = 0.1d;
-        double movementDistance = Math.abs(startLocation.getX() - teleporter.getPosition().getX())
-                + Math.abs(startLocation.getY() - teleporter.getPosition().getY())
-                + Math.abs(startLocation.getZ() - teleporter.getPosition().getZ());
-        return movementDistance > maxMovementDistance;
+        final Position now = teleporter.getPosition();
+        double movementDistance = Math.abs(startLocation.getX() - now.getX())
+                + Math.abs(startLocation.getY() - now.getY())
+                + Math.abs(startLocation.getZ() - now.getZ());
+        return !startLocation.getWorld().equals(now.getWorld()) || movementDistance > maxMovementDistance;
     }
 
 }
